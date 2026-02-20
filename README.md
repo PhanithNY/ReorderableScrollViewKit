@@ -1,21 +1,38 @@
 # ReorderableScrollViewKit
 
-`ReorderableScrollViewKit` is a UIKit micro framework for reordering variable-height views inside a vertical `UIScrollView`.
+`ReorderableScrollViewKit` is a UIKit component for reordering variable-height item views inside a vertical `UIScrollView`.
 
 ## Features
 
-- Long-press drag reorder with lifted snapshot animation
-- Edge auto-scroll while dragging (up/down)
-- Dynamic item heights via Auto Layout measurement + height caching
-- Frame-based parent layout for smooth reordering performance
-- Delegate and closure callbacks for reorder events
+- Long-press drag reordering with lifted snapshot animation
+- Edge auto-scroll while dragging
+- Dynamic height measurement with Auto Layout and caching
+- Smooth frame-based parent layout
+- Delegate and closure callbacks for reorder lifecycle events
+- Lockable rows (for pinned header/footer behavior)
 - iOS 12+
 
-## Installation (Swift Package Manager)
+## Installation
 
-In Xcode, add a local package dependency and choose this folder:
+### Swift Package Manager (Xcode)
 
-`/path/to/ReorderableScrollViewKit`
+1. In Xcode, open `File` > `Add Package Dependencies...`
+2. Enter: `https://github.com/PhanithNY/ReorderableScrollViewKit.git`
+3. Add product: `ReorderableScrollViewKit`
+
+### Swift Package Manager (`Package.swift`)
+
+```swift
+dependencies: [
+  .package(url: "https://github.com/PhanithNY/ReorderableScrollViewKit.git", branch: "main")
+],
+targets: [
+  .target(
+    name: "YourAppTarget",
+    dependencies: ["ReorderableScrollViewKit"]
+  )
+]
+```
 
 Then import:
 
@@ -23,59 +40,136 @@ Then import:
 import ReorderableScrollViewKit
 ```
 
-## Basic Usage
+## Example App
+
+This repository includes a full UIKit example app wired to the local package:
+
+- `Examples/ReorderableUIScrollViewExample/ReorderableUIScrollView.xcodeproj`
+
+From the package root, open it with:
+
+```bash
+open Examples/ReorderableUIScrollViewExample/ReorderableUIScrollView.xcodeproj
+```
+
+The app demonstrates:
+
+- Long-list drag reordering
+- Locked first row behavior
+- Stretchy/pinned header interaction
+- Mixed content (text rows + nested horizontal collection sections)
+
+## Quick Start
 
 ```swift
 import UIKit
 import ReorderableScrollViewKit
 
-final class DemoController: UIViewController, ReorderableScrollViewDelegate {
+final class DemoViewController: UIViewController, ReorderableScrollViewDelegate {
   private let reorderView = ReorderableScrollView()
-  private var models: [String] = []
+  private var models = ["One", "Two", "Three"]
 
   override func viewDidLoad() {
     super.viewDidLoad()
 
+    view.addSubview(reorderView)
+    reorderView.frame = view.bounds
+    reorderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+
     reorderView.delegate = self
+    reorderView.lockedItemIndexes = [0] // Optional: keep first item fixed
+
     reorderView.onMove = { [weak self] from, to in
       guard let self else { return }
-      let item = models.remove(at: from)
-      models.insert(item, at: to)
+      let moved = models.remove(at: from)
+      models.insert(moved, at: to)
     }
 
-    let views: [UIView] = models.map { title in
-      let label = UILabel()
-      label.numberOfLines = 0
-      label.text = title
-      return label
-    }
-
-    reorderView.setItems(views)
+    reorderView.setItems(models.map(makeItemView(title:)))
   }
 
-  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, didCommitMoveFrom fromIndex: Int, to toIndex: Int) {
+  private func makeItemView(title: String) -> UIView {
+    let container = UIView()
+    container.backgroundColor = .secondarySystemBackground
+    container.layer.cornerRadius = 12
+
+    let label = UILabel()
+    label.numberOfLines = 0
+    label.text = title
+    label.translatesAutoresizingMaskIntoConstraints = false
+
+    container.addSubview(label)
+    NSLayoutConstraint.activate([
+      label.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+      label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+      label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+      label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14)
+    ])
+
+    return container
+  }
+
+  func reorderableScrollView(
+    _ reorderableScrollView: ReorderableScrollView,
+    didCommitMoveFrom fromIndex: Int,
+    to toIndex: Int
+  ) {
     print("Committed move: \(fromIndex) -> \(toIndex)")
   }
 }
 ```
 
+## Configuration
+
+Customize behavior through `ReorderableScrollView.Config`:
+
+- `contentInsets`
+- `itemSpacing`
+- `edgeAutoScrollZone`
+- `maxAutoScrollSpeed`
+- `minimumAutoScrollSpeed`
+- `liftScale`
+- `liftShadowOpacity`
+- `liftShadowRadius`
+- `animationDuration`
+- `minimumPressDuration`
+- `isHapticsEnabled`
+- `includeSafeAreaInsets`
+
+Example:
+
+```swift
+reorderView.config = .init(
+  contentInsets: .init(top: 12, left: 16, bottom: 24, right: 16),
+  itemSpacing: 10,
+  edgeAutoScrollZone: 100
+)
+```
+
 ## Public API
 
-- `ReorderableScrollView.Config`
-- `ReorderableScrollViewDelegate`
-- `setItems(_:)`
-- `orderedItemViews()`
-- `recalcHeightsIfNeeded(reason:)`
+- `setItems(_ views: [UIView])`
+- `orderedItemViews() -> [UIView]`
 - `reloadLayout(reason:)`
+- `recalcHeightsIfNeeded(reason:)`
 - `invalidateHeightCache()`
-- `onMove`, `onDragIndexChanged`
+- `isReorderingEnabled`
+- `lockedItemIndexes`
 - `canStartDraggingItem`
-- `lockedItemIndexes` (e.g. `[0]` to pin the first row)
+- `onMove`
+- `onDragIndexChanged`
+- `delegate: ReorderableScrollViewDelegate?`
 
-## Production Notes
+`ReorderableScrollViewDelegate` callbacks:
 
-- Parent layout is frame-based; keep item internals Auto Layout based.
-- After content mutation (text/image changes), call `reloadLayout(reason: .explicitRefresh)`.
-- Use unique `UIView` instances in `setItems(_:)`.
-- For complex interactive item content, use `canStartDraggingItem` to gate drag starts.
-- To keep a header row fixed, set `lockedItemIndexes = [0]`.
+- `didBeginDraggingItemAt`
+- `dragDidUpdateCurrentIndex`
+- `didCommitMoveFrom:to:`
+- `didEndDraggingFrom:to:cancelled:`
+
+## Notes
+
+- Pass unique `UIView` instances to `setItems(_:)`.
+- Keep item internals Auto Layout-based for accurate dynamic heights.
+- If content changes after initial render, call `reloadLayout(reason: .explicitRefresh)`.
+- For rows with controls (buttons/sliders), use `canStartDraggingItem` to limit drag start.
