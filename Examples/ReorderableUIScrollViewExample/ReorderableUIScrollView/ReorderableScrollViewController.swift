@@ -106,7 +106,7 @@ final class ReorderableScrollViewController: UIViewController {
     view.addSubview(reorderableScrollView)
 
     NSLayoutConstraint.activate([
-      reorderableScrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      reorderableScrollView.topAnchor.constraint(equalTo: view.topAnchor),
       reorderableScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       reorderableScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       reorderableScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
