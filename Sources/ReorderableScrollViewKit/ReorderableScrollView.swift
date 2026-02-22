@@ -117,13 +117,18 @@ public final class ReorderableScrollView: UIView {
 
   var dragContext: DragContext?
   var longPressGestureRecognizer: UILongPressGestureRecognizer!
-  let impactFeedback = UIImpactFeedbackGenerator(style: .light)
+  var haptics = ReorderHaptics()
+  var dragStateMachine = ReorderDragStateMachine()
 
   var autoScrollDisplayLink: CADisplayLink?
   var autoScrollVelocityY: CGFloat = 0
   var lastAutoScrollTimestamp: CFTimeInterval = 0
   var latestTouchLocationInScrollView: CGPoint = .zero
   var wasPanGestureEnabledBeforeDrag = true
+
+  var dragPhase: ReorderDragStateMachine.Phase {
+    dragStateMachine.phase
+  }
 
   public override init(frame: CGRect) {
     self.config = .default
@@ -266,6 +271,22 @@ public final class ReorderableScrollView: UIView {
     longPressGestureRecognizer?.minimumPressDuration = max(0.05, config.minimumPressDuration)
   }
 
+  func prepareFeedbackIfNeeded() {
+    haptics.prepareIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerLiftFeedbackIfNeeded() {
+    haptics.triggerLiftIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerStepFeedbackIfNeeded() {
+    haptics.triggerStepIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerDropFeedbackIfNeeded(cancelled: Bool) {
+    haptics.triggerDropIfNeeded(isEnabled: config.isHapticsEnabled, cancelled: cancelled)
+  }
+
   func resolvedContentInsets() -> UIEdgeInsets {
     guard config.includeSafeAreaInsets else { return config.contentInsets }
 
@@ -279,6 +300,17 @@ public final class ReorderableScrollView: UIView {
     for view in itemViews {
       contentView.bringSubviewToFront(view)
     }
+  }
+
+  func isTouchInsideInteractiveControl(_ touch: UITouch) -> Bool {
+    var currentView: UIView? = touch.view
+    while let view = currentView {
+      if view is UIControl {
+        return true
+      }
+      currentView = view.superview
+    }
+    return false
   }
 
   @discardableResult

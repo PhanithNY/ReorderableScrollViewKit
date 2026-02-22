@@ -14,24 +14,15 @@ extension ReorderableScrollView {
       return
     }
 
-    let zone = max(20, config.edgeAutoScrollZone)
-    let bottomZoneStart = scrollView.bounds.height - zone
-
     let visibleTouchY = locationInScrollContent.y - scrollView.contentOffset.y
     let visibleSnapshotFrame = context.snapshotView.frame.offsetBy(dx: 0, dy: -scrollView.contentOffset.y)
-
-    let topProbeY = min(visibleTouchY, visibleSnapshotFrame.minY)
-    let bottomProbeY = max(visibleTouchY, visibleSnapshotFrame.maxY)
-
-    var velocity: CGFloat = 0
-
-    if topProbeY < zone {
-      let progress = min(1, (zone - topProbeY) / zone)
-      velocity = -scaledAutoScrollSpeed(progress: progress)
-    } else if bottomProbeY > bottomZoneStart {
-      let progress = min(1, (bottomProbeY - bottomZoneStart) / zone)
-      velocity = scaledAutoScrollSpeed(progress: progress)
-    }
+    let controller = ReorderAutoScrollController(config: config)
+    let velocity = controller.velocity(
+      visibleTouchY: visibleTouchY,
+      visibleSnapshotMinY: visibleSnapshotFrame.minY,
+      visibleSnapshotMaxY: visibleSnapshotFrame.maxY,
+      visibleHeight: scrollView.bounds.height
+    )
 
     autoScrollVelocityY = velocity
 
@@ -52,12 +43,7 @@ extension ReorderableScrollView {
   }
 
   func scaledAutoScrollSpeed(progress: CGFloat) -> CGFloat {
-    guard progress > 0 else { return 0 }
-
-    let clamped = min(1, max(0, progress))
-    let curved = clamped * clamped
-    let computed = config.maxAutoScrollSpeed * curved
-    return max(config.minimumAutoScrollSpeed, computed)
+    ReorderAutoScrollController(config: config).scaledSpeed(progress: progress)
   }
 
   func stopAutoScroll() {

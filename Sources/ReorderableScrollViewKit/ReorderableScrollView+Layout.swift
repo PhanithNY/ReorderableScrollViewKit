@@ -57,9 +57,11 @@ extension ReorderableScrollView {
 
     if animated {
       UIView.animate(
-        withDuration: config.animationDuration,
+        withDuration: max(0.12, config.animationDuration * 0.9),
         delay: 0,
-        options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseInOut],
+        usingSpringWithDamping: 0.9,
+        initialSpringVelocity: 0.8,
+        options: [.allowUserInteraction, .beginFromCurrentState],
         animations: applyFrames
       )
     } else {
@@ -129,14 +131,29 @@ extension ReorderableScrollView {
   }
 
   func targetIndex(forDragMidY midYInContent: CGFloat) -> Int {
-    guard !itemFrames.isEmpty else { return 0 }
+    ReorderTargetResolver.targetIndex(
+      forDragMidY: midYInContent,
+      itemFrames: itemFrames
+    )
+  }
 
-    for (index, frame) in itemFrames.enumerated() {
-      if midYInContent < frame.midY {
-        return index
-      }
-    }
+  /// A stabilized target resolver used during active drag to prevent index flapping when hovering near boundaries.
+  /// It adds a small hysteresis band around adjacent item midpoints.
+  func targetIndex(forDragMidY midYInContent: CGFloat, currentIndex: Int) -> Int {
+    ReorderTargetResolver.stabilizedTargetIndex(
+      forDragMidY: midYInContent,
+      currentIndex: currentIndex,
+      itemFrames: itemFrames,
+      itemSpacing: config.itemSpacing
+    )
+  }
 
-    return itemFrames.count - 1
+  func reorderHysteresisDistance(aroundIndex index: Int, adjacentIndex: Int) -> CGFloat {
+    ReorderTargetResolver.reorderHysteresisDistance(
+      aroundIndex: index,
+      adjacentIndex: adjacentIndex,
+      itemFrames: itemFrames,
+      itemSpacing: config.itemSpacing
+    )
   }
 }

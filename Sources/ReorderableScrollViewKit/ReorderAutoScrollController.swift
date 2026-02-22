@@ -1,0 +1,56 @@
+import UIKit
+
+struct ReorderAutoScrollController {
+  let edgeAutoScrollZone: CGFloat
+  let minimumAutoScrollSpeed: CGFloat
+  let maxAutoScrollSpeed: CGFloat
+
+  init(config: ReorderableScrollView.Config) {
+    edgeAutoScrollZone = config.edgeAutoScrollZone
+    minimumAutoScrollSpeed = config.minimumAutoScrollSpeed
+    maxAutoScrollSpeed = config.maxAutoScrollSpeed
+  }
+
+  func velocity(
+    visibleTouchY: CGFloat,
+    visibleSnapshotMinY: CGFloat,
+    visibleSnapshotMaxY: CGFloat,
+    visibleHeight: CGFloat
+  ) -> CGFloat {
+    let zone = max(20, edgeAutoScrollZone)
+    let bottomZoneStart = visibleHeight - zone
+
+    let topProbeY = min(visibleTouchY, visibleSnapshotMinY)
+    let bottomProbeY = max(visibleTouchY, visibleSnapshotMaxY)
+
+    if topProbeY < zone {
+      let progress = min(1, (zone - topProbeY) / zone)
+      return -scaledSpeed(progress: progress)
+    }
+
+    if bottomProbeY > bottomZoneStart {
+      let progress = min(1, (bottomProbeY - bottomZoneStart) / zone)
+      return scaledSpeed(progress: progress)
+    }
+
+    return 0
+  }
+
+  func scaledSpeed(progress: CGFloat) -> CGFloat {
+    guard progress > 0 else { return 0 }
+
+    let clamped = min(1, max(0, progress))
+    let deadZone: CGFloat = 0.06
+    guard clamped > deadZone else { return 0 }
+
+    let normalized = (clamped - deadZone) / (1 - deadZone)
+    let curved = normalized * normalized
+
+    let maxSpeed = max(0, maxAutoScrollSpeed)
+    let minSpeed = max(0, min(minimumAutoScrollSpeed, maxSpeed))
+    let speedRange = max(0, maxSpeed - minSpeed)
+
+    let floorComponent = minSpeed * normalized
+    return floorComponent + speedRange * curved
+  }
+}
