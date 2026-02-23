@@ -155,6 +155,7 @@ reorderView.config = .init(
 - `invalidateHeightCache()`
 - `isReorderingEnabled`
 - `lockedItemIndexes`
+- `blocksDragFromNestedScrollViews`
 - `canStartDraggingItem`
 - `onMove`
 - `onDragIndexChanged`
@@ -172,4 +173,6 @@ reorderView.config = .init(
 - Pass unique `UIView` instances to `setItems(_:)`.
 - Keep item internals Auto Layout-based for accurate dynamic heights.
 - If content changes after initial render, call `reloadLayout(reason: .explicitRefresh)`.
+- `onDragIndexChanged` is emitted once at drag start and then on index transitions.
 - For rows with controls (buttons/sliders), use `canStartDraggingItem` to limit drag start.
+- Disable `blocksDragFromNestedScrollViews` if you intentionally want drag initiation from nested `UIScrollView` content.

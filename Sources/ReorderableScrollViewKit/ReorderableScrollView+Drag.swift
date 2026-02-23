@@ -53,23 +53,32 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       snapshotCenterX: snapshot.center.x,
       touchOffsetToSnapshotCenterY: touchOffsetY
     )
+    dragStateMachine.beginDrag()
 
     wasPanGestureEnabledBeforeDrag = scrollView.panGestureRecognizer.isEnabled
     scrollView.panGestureRecognizer.isEnabled = false
 
-    if config.isHapticsEnabled {
-      impactFeedback.prepare()
-    }
+    prepareFeedbackIfNeeded()
 
     delegate?.reorderableScrollView(self, didBeginDraggingItemAt: index)
     onDragIndexChanged?(index)
 
-    UIViewPropertyAnimator(duration: 0.16, curve: .easeOut) {
-      snapshot.transform = CGAffineTransform(scaleX: self.config.liftScale, y: self.config.liftScale)
-      snapshot.layer.shadowOpacity = self.config.liftShadowOpacity
-      snapshot.layer.shadowRadius = self.config.liftShadowRadius
-      snapshot.layer.shadowOffset = CGSize(width: 0, height: 8)
-    }.startAnimation()
+    triggerLiftFeedbackIfNeeded()
+    dragStateMachine.finishLift()
+
+    UIView.animate(
+      withDuration: 0.18,
+      delay: 0,
+      usingSpringWithDamping: 0.86,
+      initialSpringVelocity: 0.25,
+      options: [.allowUserInteraction, .beginFromCurrentState],
+      animations: {
+        snapshot.transform = CGAffineTransform(scaleX: self.config.liftScale, y: self.config.liftScale)
+        snapshot.layer.shadowOpacity = self.config.liftShadowOpacity
+        snapshot.layer.shadowRadius = self.config.liftShadowRadius
+        snapshot.layer.shadowOffset = CGSize(width: 0, height: 8)
+      }
+    )
   }
 
   func continueDrag(at locationInScrollView: CGPoint, shouldUpdateAutoScrollVelocity: Bool) {
@@ -80,8 +89,11 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     let snapshotCenterY = locationInScrollView.y + context.touchOffsetToSnapshotCenterY
     context.snapshotView.center = CGPoint(x: context.snapshotCenterX, y: snapshotCenterY)
 
-    let touchPointInContent = scrollView.convert(locationInScrollView, to: contentView)
-    let proposedIndex = targetIndex(forDragMidY: touchPointInContent.y)
+    let snapshotCenterInContent = scrollView.convert(context.snapshotView.center, to: contentView)
+    let proposedIndex = targetIndex(
+      forDragMidY: snapshotCenterInContent.y,
+      currentIndex: context.currentIndex
+    )
     let newIndex = resolvedReorderTargetIndex(proposedIndex: proposedIndex, currentIndex: context.currentIndex)
 
     if newIndex != context.currentIndex {
@@ -94,19 +106,12 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
         synchronizeSubviewOrder()
         layoutItemViewsIfNeeded(animated: true)
 
-        if config.isHapticsEnabled {
-          if #available(iOS 13.0, *) {
-            impactFeedback.impactOccurred(intensity: 0.75)
-          } else {
-            impactFeedback.impactOccurred()
-          }
-          impactFeedback.prepare()
-        }
+        triggerStepFeedbackIfNeeded()
+        onDragIndexChanged?(context.currentIndex)
       }
     }
 
     delegate?.reorderableScrollView(self, dragDidUpdateCurrentIndex: context.currentIndex)
-    onDragIndexChanged?(context.currentIndex)
 
     if shouldUpdateAutoScrollVelocity {
       updateAutoScrollVelocity(for: locationInScrollView)
@@ -119,7 +124,11 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     scrollView.panGestureRecognizer.isEnabled = wasPanGestureEnabledBeforeDrag
     wasPanGestureEnabledBeforeDrag = true
 
-    guard let context = dragContext else { return }
+    guard let context = dragContext else {
+      dragStateMachine.reset()
+      return
+    }
+    dragStateMachine.beginDrop()
 
     if cancelled, context.currentIndex != context.originalIndex {
       _ = moveElement(&itemViews, from: context.currentIndex, to: context.originalIndex)
@@ -147,6 +156,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       self.latestTouchLocationInScrollView = .zero
 
       self.recalcHeightsIfNeeded(reason: .afterDrop)
+      self.triggerDropFeedbackIfNeeded(cancelled: cancelled)
 
       if !cancelled, fromIndex != toIndex {
         self.onMove?(fromIndex, toIndex)
@@ -154,6 +164,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       }
 
       self.delegate?.reorderableScrollView(self, didEndDraggingFrom: fromIndex, to: toIndex, cancelled: cancelled)
+      self.dragStateMachine.reset()
     }
 
     let animations = {
@@ -213,10 +224,12 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
   }
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    if touch.view is UIControl {
+    if isTouchInsideInteractiveControl(touch) {
       return false
     }
-
+    if blocksDragFromNestedScrollViews && isTouchInsideNestedScrollView(touch) {
+      return false
+    }
     return true
   }
 

@@ -1,5 +1,6 @@
 import UIKit
 
+@MainActor
 public final class ReorderableScrollView: UIView {
 
   public struct Config {
@@ -57,8 +58,11 @@ public final class ReorderableScrollView: UIView {
   public weak var delegate: ReorderableScrollViewDelegate?
 
   public var onMove: ((_ fromIndex: Int, _ toIndex: Int) -> Void)?
+  /// Called once when drag begins, then whenever the active drag index changes.
   public var onDragIndexChanged: ((_ currentIndex: Int) -> Void)?
   public var lockedItemIndexes: IndexSet = []
+  /// When true, drag start is blocked for touches inside nested scroll views.
+  public var blocksDragFromNestedScrollViews: Bool = true
 
   /// Return false to block drag start for the touched item.
   public var canStartDraggingItem: ((_ itemView: UIView, _ index: Int) -> Bool)?
@@ -117,13 +121,18 @@ public final class ReorderableScrollView: UIView {
 
   var dragContext: DragContext?
   var longPressGestureRecognizer: UILongPressGestureRecognizer!
-  let impactFeedback = UIImpactFeedbackGenerator(style: .light)
+  var haptics = ReorderHaptics()
+  var dragStateMachine = ReorderDragStateMachine()
 
   var autoScrollDisplayLink: CADisplayLink?
   var autoScrollVelocityY: CGFloat = 0
   var lastAutoScrollTimestamp: CFTimeInterval = 0
   var latestTouchLocationInScrollView: CGPoint = .zero
   var wasPanGestureEnabledBeforeDrag = true
+
+  var dragPhase: ReorderDragStateMachine.Phase {
+    dragStateMachine.phase
+  }
 
   public override init(frame: CGRect) {
     self.config = .default
@@ -148,18 +157,16 @@ public final class ReorderableScrollView: UIView {
     super.safeAreaInsetsDidChange()
     guard config.includeSafeAreaInsets else { return }
 
-    needsHeightRecalculation = true
     setNeedsLayout()
   }
 
   public override func layoutSubviews() {
     super.layoutSubviews()
 
-    let sizeChanged =
-      abs(lastKnownBoundsSize.width - bounds.width) > 0.5 ||
-      abs(lastKnownBoundsSize.height - bounds.height) > 0.5
+    let widthChanged = abs(lastKnownBoundsSize.width - bounds.width) > 0.5
+    let heightChanged = abs(lastKnownBoundsSize.height - bounds.height) > 0.5
 
-    if sizeChanged {
+    if widthChanged {
       recalcHeightsIfNeeded(reason: .boundsChanged)
       if dragContext != nil {
         continueDrag(at: latestTouchLocationInScrollView, shouldUpdateAutoScrollVelocity: false)
@@ -168,6 +175,16 @@ public final class ReorderableScrollView: UIView {
       return
     }
 
+    if heightChanged {
+      layoutItemViewsIfNeeded(animated: false)
+      if dragContext != nil {
+        continueDrag(at: latestTouchLocationInScrollView, shouldUpdateAutoScrollVelocity: false)
+      }
+      lastKnownBoundsSize = bounds.size
+      return
+    }
+
+    recalcHeightsIfNeededInternal(reason: .boundsChanged)
     layoutItemViewsIfNeeded(animated: false)
   }
 
@@ -175,7 +192,10 @@ public final class ReorderableScrollView: UIView {
   /// - Important: Views must be unique instances.
   public func setItems(_ views: [UIView]) {
     let identifiers = views.map(ObjectIdentifier.init)
-    precondition(Set(identifiers).count == views.count, "ReorderableScrollView requires unique view instances.")
+    guard Set(identifiers).count == views.count else {
+      assertionFailure("ReorderableScrollView requires unique view instances.")
+      return
+    }
 
     endDrag(cancelled: true, animated: false)
 
@@ -266,12 +286,30 @@ public final class ReorderableScrollView: UIView {
     longPressGestureRecognizer?.minimumPressDuration = max(0.05, config.minimumPressDuration)
   }
 
+  func prepareFeedbackIfNeeded() {
+    haptics.prepareIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerLiftFeedbackIfNeeded() {
+    haptics.triggerLiftIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerStepFeedbackIfNeeded() {
+    haptics.triggerStepIfNeeded(isEnabled: config.isHapticsEnabled)
+  }
+
+  func triggerDropFeedbackIfNeeded(cancelled: Bool) {
+    haptics.triggerDropIfNeeded(isEnabled: config.isHapticsEnabled, cancelled: cancelled)
+  }
+
   func resolvedContentInsets() -> UIEdgeInsets {
     guard config.includeSafeAreaInsets else { return config.contentInsets }
 
     var resolved = config.contentInsets
     resolved.top += safeAreaInsets.top
+    resolved.left += safeAreaInsets.left
     resolved.bottom += safeAreaInsets.bottom
+    resolved.right += safeAreaInsets.right
     return resolved
   }
 
@@ -279,6 +317,35 @@ public final class ReorderableScrollView: UIView {
     for view in itemViews {
       contentView.bringSubviewToFront(view)
     }
+  }
+
+  func isTouchInsideInteractiveControl(_ touch: UITouch) -> Bool {
+    var currentView: UIView? = touch.view
+    while let view = currentView {
+      if view is UIControl {
+        return true
+      }
+      currentView = view.superview
+    }
+    return false
+  }
+
+  func isTouchInsideNestedScrollView(_ touch: UITouch) -> Bool {
+    isViewInsideNestedScrollView(touch.view)
+  }
+
+  func isViewInsideNestedScrollView(_ view: UIView?) -> Bool {
+    var currentView = view
+    while let candidate = currentView {
+      if let nestedScrollView = candidate as? UIScrollView, nestedScrollView !== scrollView {
+        return true
+      }
+      if candidate === scrollView {
+        return false
+      }
+      currentView = candidate.superview
+    }
+    return false
   }
 
   @discardableResult

@@ -1,5 +1,6 @@
 import UIKit
 
+@MainActor
 public protocol ReorderableScrollViewDelegate: AnyObject {
   func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, didBeginDraggingItemAt index: Int)
   func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, dragDidUpdateCurrentIndex index: Int)
