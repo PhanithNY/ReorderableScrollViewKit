@@ -119,6 +119,7 @@ public final class ReorderableScrollView: UIView {
   }
 
   var dragContext: DragContext?
+  var dragPlaceholderView: UIView?
   var longPressGestureRecognizer: UILongPressGestureRecognizer!
   var haptics = ReorderHaptics()
   var dragStateMachine = ReorderDragStateMachine()

@@ -42,6 +42,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
     scrollView.addSubview(snapshot)
     sourceView.alpha = 0
+    installDragPlaceholder(for: sourceView, at: index)
 
     let touchOffsetY = snapshot.center.y - locationInScrollView.y
     latestTouchLocationInScrollView = locationInScrollView
@@ -109,6 +110,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
         triggerStepFeedbackIfNeeded()
       }
     }
+    positionDragPlaceholder(at: context.currentIndex, animated: context.currentIndex != previousIndex)
 
     if emitsContinuousDragIndexUpdates || context.currentIndex != previousIndex {
       delegate?.reorderableScrollView(self, dragDidUpdateCurrentIndex: context.currentIndex)
@@ -126,6 +128,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     wasPanGestureEnabledBeforeDrag = true
 
     guard let context = dragContext else {
+      removeDragPlaceholder()
       dragStateMachine.reset()
       return
     }
@@ -141,6 +144,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
     let fromIndex = context.originalIndex
     let toIndex = cancelled ? context.originalIndex : context.currentIndex
+    positionDragPlaceholder(at: toIndex, animated: false)
 
     let landingFrameInScroll: CGRect
     if itemFrames.indices.contains(toIndex) {
@@ -152,6 +156,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     let cleanup = {
       context.originalView.alpha = 1
       context.snapshotView.removeFromSuperview()
+      self.removeDragPlaceholder()
 
       self.dragContext = nil
       self.latestTouchLocationInScrollView = .zero
@@ -223,6 +228,47 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     return snapshotView
   }
 
+  func installDragPlaceholder(for sourceView: UIView, at index: Int) {
+    let placeholder = delegate?.reorderableScrollView(self, placeholderViewForDragAt: index) ?? makeDefaultDragPlaceholder(for: sourceView)
+    placeholder.removeFromSuperview()
+    placeholder.isUserInteractionEnabled = false
+
+    dragPlaceholderView = placeholder
+    contentView.addSubview(placeholder)
+    positionDragPlaceholder(at: index, animated: false)
+  }
+
+  func positionDragPlaceholder(at index: Int, animated: Bool) {
+    guard let placeholder = dragPlaceholderView else { return }
+    guard itemFrames.indices.contains(index) else { return }
+
+    let targetFrame = itemFrames[index]
+    if animated {
+      UIView.animate(
+        withDuration: max(0.12, config.animationDuration * 0.9),
+        delay: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: {
+          placeholder.frame = targetFrame
+        }
+      )
+    } else {
+      placeholder.frame = targetFrame
+    }
+  }
+
+  func removeDragPlaceholder() {
+    dragPlaceholderView?.removeFromSuperview()
+    dragPlaceholderView = nil
+  }
+
+  func makeDefaultDragPlaceholder(for sourceView: UIView) -> UIView {
+    let placeholder = DefaultDragPlaceholderView()
+    let cornerRadius = sourceView.layer.cornerRadius > 0 ? sourceView.layer.cornerRadius : 12
+    placeholder.configure(cornerRadius: cornerRadius)
+    return placeholder
+  }
+
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     if isTouchInsideInteractiveControl(touch) {
       return false
@@ -235,5 +281,50 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
     false
+  }
+}
+
+private final class DefaultDragPlaceholderView: UIView {
+  private let dashedBorderLayer = CAShapeLayer()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    setupDefaultStyle()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    setupDefaultStyle()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    dashedBorderLayer.frame = bounds
+    let path = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius)
+    dashedBorderLayer.path = path.cgPath
+  }
+
+  func configure(cornerRadius: CGFloat) {
+    layer.cornerRadius = cornerRadius
+    if #available(iOS 13.0, *) {
+      layer.cornerCurve = .continuous
+    }
+    setNeedsLayout()
+  }
+
+  private func setupDefaultStyle() {
+    if #available(iOS 13.0, *) {
+      backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.28)
+      dashedBorderLayer.strokeColor = UIColor.tertiaryLabel.withAlphaComponent(0.75).cgColor
+    } else {
+      backgroundColor = UIColor(white: 0.9, alpha: 0.28)
+      dashedBorderLayer.strokeColor = UIColor(white: 0.65, alpha: 0.75).cgColor
+    }
+    layer.masksToBounds = true
+
+    dashedBorderLayer.fillColor = UIColor.clear.cgColor
+    dashedBorderLayer.lineWidth = 1.5
+    dashedBorderLayer.lineDashPattern = [6, 4]
+    layer.addSublayer(dashedBorderLayer)
   }
 }
