@@ -17,12 +17,17 @@ extension ReorderableScrollView {
     let visibleTouchY = locationInScrollContent.y - scrollView.contentOffset.y
     let visibleSnapshotFrame = context.snapshotView.frame.offsetBy(dx: 0, dy: -scrollView.contentOffset.y)
     let controller = ReorderAutoScrollController(config: config)
-    let velocity = controller.velocity(
+    let rawVelocity = controller.velocity(
       visibleTouchY: visibleTouchY,
       visibleSnapshotMinY: visibleSnapshotFrame.minY,
       visibleSnapshotMaxY: visibleSnapshotFrame.maxY,
-      visibleHeight: scrollView.bounds.height
+      visibleHeight: scrollView.bounds.height,
+      draggedItemHeight: context.snapshotView.bounds.height
     )
+    let direction = rawVelocity == 0 ? 0 : (rawVelocity > 0 ? 1 : -1)
+    let timestamp = CACurrentMediaTime()
+    let isActivated = autoScrollActivationGate.shouldActivate(direction: direction, at: timestamp)
+    let velocity = isActivated ? rawVelocity : 0
 
     autoScrollVelocityY = velocity
 
@@ -51,6 +56,7 @@ extension ReorderableScrollView {
     autoScrollDisplayLink = nil
     autoScrollVelocityY = 0
     lastAutoScrollTimestamp = 0
+    autoScrollActivationGate.reset()
   }
 
   @objc

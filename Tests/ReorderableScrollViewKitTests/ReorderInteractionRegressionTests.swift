@@ -86,18 +86,70 @@ final class ReorderInteractionRegressionTests: XCTestCase {
     )
   }
 
+  func testTargetIndexForMoveCanRedirectDropTarget() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<6).map { _ in UIView() })
+
+    reorderView.targetIndexForMove = { sourceIndex, proposedIndex in
+      XCTAssertEqual(sourceIndex, 1)
+      XCTAssertEqual(proposedIndex, 3)
+      return 5
+    }
+
+    XCTAssertEqual(
+      reorderView.resolvedReorderTargetIndex(sourceIndex: 1, proposedIndex: 3, currentIndex: 2),
+      5
+    )
+  }
+
+  func testCanMoveItemHandlerBlocksMovementForSpecificIndex() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<6).map { _ in UIView() })
+    reorderView.canMoveItemAtIndex = { index, _ in
+      index != 2
+    }
+
+    XCTAssertTrue(reorderView.canMoveItem(at: 1))
+    XCTAssertFalse(reorderView.canMoveItem(at: 2))
+
+    XCTAssertEqual(
+      reorderView.resolvedReorderTargetIndex(sourceIndex: 0, proposedIndex: 2, currentIndex: 4),
+      3
+    )
+
+    XCTAssertEqual(
+      reorderView.resolvedReorderTargetIndex(sourceIndex: 0, proposedIndex: 2, currentIndex: 0),
+      1
+    )
+  }
+
+  func testInvalidateHeightCacheAtIndexesClearsAfterRecalculation() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<4).map { _ in UIView() })
+    reorderView.layoutIfNeeded()
+
+    reorderView.invalidateHeightCache(at: [1, 3])
+    XCTAssertTrue(reorderView.invalidatedHeightIndexes.contains(1))
+    XCTAssertTrue(reorderView.invalidatedHeightIndexes.contains(3))
+
+    reorderView.recalcHeightsIfNeededInternal(reason: .boundsChanged)
+    XCTAssertTrue(reorderView.invalidatedHeightIndexes.isEmpty)
+  }
+
   func testAutoScrollVelocityTransitionsAtEdges() {
     var config = ReorderableScrollView.Config.default
     config.edgeAutoScrollZone = 100
     config.minimumAutoScrollSpeed = 120
     config.maxAutoScrollSpeed = 900
+    config.edgeAutoScrollActivationDelay = 0
     let controller = ReorderAutoScrollController(config: config)
 
     let neutralVelocity = controller.velocity(
       visibleTouchY: 300,
       visibleSnapshotMinY: 280,
       visibleSnapshotMaxY: 340,
-      visibleHeight: 640
+      visibleHeight: 640,
+      draggedItemHeight: 72
     )
     XCTAssertEqual(neutralVelocity, 0, accuracy: 0.001)
 
@@ -105,7 +157,8 @@ final class ReorderInteractionRegressionTests: XCTestCase {
       visibleTouchY: 12,
       visibleSnapshotMinY: 8,
       visibleSnapshotMaxY: 70,
-      visibleHeight: 640
+      visibleHeight: 640,
+      draggedItemHeight: 72
     )
     XCTAssertLessThan(topVelocity, 0)
 
@@ -113,9 +166,37 @@ final class ReorderInteractionRegressionTests: XCTestCase {
       visibleTouchY: 628,
       visibleSnapshotMinY: 570,
       visibleSnapshotMaxY: 636,
-      visibleHeight: 640
+      visibleHeight: 640,
+      draggedItemHeight: 72
     )
     XCTAssertGreaterThan(bottomVelocity, 0)
+  }
+
+  func testAutoScrollVelocityScalesWithDraggedItemHeight() {
+    var config = ReorderableScrollView.Config.default
+    config.edgeAutoScrollZone = 100
+    config.minimumAutoScrollSpeed = 120
+    config.maxAutoScrollSpeed = 900
+    config.edgeAutoScrollActivationDelay = 0
+    let controller = ReorderAutoScrollController(config: config)
+
+    let smallItemVelocity = controller.velocity(
+      visibleTouchY: 628,
+      visibleSnapshotMinY: 580,
+      visibleSnapshotMaxY: 636,
+      visibleHeight: 640,
+      draggedItemHeight: 44
+    )
+
+    let largeItemVelocity = controller.velocity(
+      visibleTouchY: 628,
+      visibleSnapshotMinY: 500,
+      visibleSnapshotMaxY: 636,
+      visibleHeight: 640,
+      draggedItemHeight: 180
+    )
+
+    XCTAssertGreaterThan(largeItemVelocity, smallItemVelocity)
   }
 
   private func makeVerticalFrames(count: Int, itemHeight: CGFloat, spacing: CGFloat) -> [CGRect] {

@@ -9,6 +9,13 @@ extension ReorderableScrollView {
 
   public func invalidateHeightCache() {
     needsHeightRecalculation = true
+    invalidatedHeightIndexes = []
+    setNeedsLayout()
+  }
+
+  public func invalidateHeightCache(at indexes: IndexSet) {
+    guard !indexes.isEmpty else { return }
+    invalidatedHeightIndexes.formUnion(indexes)
     setNeedsLayout()
   }
 
@@ -22,21 +29,36 @@ extension ReorderableScrollView {
     let forceRecalc = reason == .initial || reason == .afterDrop || reason == .explicitRefresh
     let widthChanged = abs(lastMeasuredItemWidth - width) > 0.5
     let countChanged = cachedHeights.count != itemViews.count
+    let hasPartialInvalidations = !invalidatedHeightIndexes.isEmpty
 
-    guard forceRecalc || needsHeightRecalculation || widthChanged || countChanged else {
+    guard forceRecalc || needsHeightRecalculation || widthChanged || countChanged || hasPartialInvalidations else {
       return
     }
 
     guard !itemViews.isEmpty else {
       cachedHeights = []
       itemFrames = []
+      invalidatedHeightIndexes = []
       needsHeightRecalculation = false
       lastMeasuredItemWidth = width
       return
     }
 
-    cachedHeights = itemViews.map { measureHeight(for: $0, fittingWidth: width) }
-    needsHeightRecalculation = false
+    let shouldRecomputeAll = forceRecalc || needsHeightRecalculation || widthChanged || countChanged
+    if shouldRecomputeAll {
+      cachedHeights = itemViews.map { measureHeight(for: $0, fittingWidth: width) }
+      invalidatedHeightIndexes = []
+      needsHeightRecalculation = false
+      lastMeasuredItemWidth = width
+      return
+    }
+
+    for index in invalidatedHeightIndexes where itemViews.indices.contains(index) {
+      if cachedHeights.indices.contains(index) {
+        cachedHeights[index] = measureHeight(for: itemViews[index], fittingWidth: width)
+      }
+    }
+    invalidatedHeightIndexes = []
     lastMeasuredItemWidth = width
   }
 
@@ -48,28 +70,67 @@ extension ReorderableScrollView {
     }
 
     let contentHeight = recomputeItemFrames()
+    let changedIndexes = indexesWithChangedFrames()
+    let shouldAnimate = animated && !changedIndexes.isEmpty && changedIndexes.count <= 42
 
     let applyFrames = {
-      for (index, view) in self.itemViews.enumerated() where index < self.itemFrames.count {
+      for index in changedIndexes where index < self.itemFrames.count {
+        let view = self.itemViews[index]
         view.frame = self.itemFrames[index]
       }
     }
 
-    if animated {
-      UIView.animate(
-        withDuration: max(0.12, config.animationDuration * 0.9),
-        delay: 0,
-        usingSpringWithDamping: 0.9,
-        initialSpringVelocity: 0.8,
-        options: [.allowUserInteraction, .beginFromCurrentState],
-        animations: applyFrames
-      )
+    if shouldAnimate {
+      if isReduceMotionActive() {
+        UIView.animate(
+          withDuration: resolvedAnimationDuration(config.animationDuration * 0.7, minimum: 0.06),
+          delay: 0,
+          options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut],
+          animations: applyFrames
+        )
+      } else {
+        UIView.animate(
+          withDuration: resolvedAnimationDuration(max(0.12, config.animationDuration * 0.9)),
+          delay: 0,
+          usingSpringWithDamping: 0.9,
+          initialSpringVelocity: 0.8,
+          options: [.allowUserInteraction, .beginFromCurrentState],
+          animations: applyFrames
+        )
+      }
     } else {
       applyFrames()
     }
 
+    lastAppliedItemFrames = itemFrames
     contentView.frame = CGRect(x: 0, y: 0, width: scrollView.bounds.width, height: contentHeight)
     scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
+  }
+
+  func indexesWithChangedFrames() -> [Int] {
+    guard itemFrames.count == itemViews.count else {
+      return Array(itemViews.indices)
+    }
+
+    guard lastAppliedItemFrames.count == itemFrames.count else {
+      return Array(itemViews.indices)
+    }
+
+    var changedIndexes: [Int] = []
+    changedIndexes.reserveCapacity(itemFrames.count)
+    for index in itemFrames.indices {
+      if framesApproximatelyEqual(lastAppliedItemFrames[index], itemFrames[index]) == false {
+        changedIndexes.append(index)
+      }
+    }
+    return changedIndexes
+  }
+
+  func framesApproximatelyEqual(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+    abs(lhs.origin.x - rhs.origin.x) < 0.5 &&
+    abs(lhs.origin.y - rhs.origin.y) < 0.5 &&
+    abs(lhs.size.width - rhs.size.width) < 0.5 &&
+    abs(lhs.size.height - rhs.size.height) < 0.5
   }
 
   func itemFittingWidth() -> CGFloat {

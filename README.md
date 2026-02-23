@@ -4,12 +4,16 @@
 
 ## Features
 
-- Long-press drag reordering with lifted snapshot animation
-- Edge auto-scroll while dragging
-- Dynamic height measurement with Auto Layout and caching
-- Smooth frame-based parent layout
-- Delegate and closure callbacks for reorder lifecycle events
-- Lockable rows (for pinned header/footer behavior)
+- Long-press lift + drag reorder with snapshot animation
+- Direction-aware reverse-swap cooldown (reduces boundary flapping)
+- Edge auto-scroll with hold activation and tuned velocity curve
+- Dynamic height measurement + targeted cache invalidation
+- Drag-handle mode and move-eligibility routing (UIKit-like move control)
+- Transaction modes (`live` and `commitOnDrop`)
+- Rich move lifecycle callbacks (closure + delegate)
+- VoiceOver reorder actions (`Move Up` / `Move Down`)
+- Keyboard reorder commands (`Option + Up/Down`)
+- Reduce Motion adaptation for lift/drop/layout animations
 - iOS 12+
 
 ## Installation
@@ -42,22 +46,15 @@ import ReorderableScrollViewKit
 
 ## Example App
 
-This repository includes a full UIKit example app wired to the local package:
+This repository includes a UIKit example app wired to the local package:
 
 - `Examples/ReorderableUIScrollViewExample/ReorderableUIScrollView.xcodeproj`
 
-From the package root, open it with:
+From the package root:
 
 ```bash
 open Examples/ReorderableUIScrollViewExample/ReorderableUIScrollView.xcodeproj
 ```
-
-The app demonstrates:
-
-- Long-list drag reordering
-- Locked first row behavior
-- Stretchy/pinned header interaction
-- Mixed content (text rows + nested horizontal collection sections)
 
 ## Quick Start
 
@@ -67,7 +64,7 @@ import ReorderableScrollViewKit
 
 final class DemoViewController: UIViewController, ReorderableScrollViewDelegate {
   private let reorderView = ReorderableScrollView()
-  private var models = ["One", "Two", "Three"]
+  private var models = ["One", "Two", "Three", "Four"]
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -77,7 +74,14 @@ final class DemoViewController: UIViewController, ReorderableScrollViewDelegate 
     reorderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
     reorderView.delegate = self
-    reorderView.lockedItemIndexes = [0] // Optional: keep first item fixed
+    reorderView.transactionMode = .commitOnDrop
+    reorderView.lockedItemIndexes = [0] // Optional pinned item
+
+    reorderView.targetIndexForMove = { source, proposed in
+      // Example: keep index 0 as a hard no-drop zone
+      if proposed == 0 { return source }
+      return proposed
+    }
 
     reorderView.onMove = { [weak self] from, to in
       guard let self else { return }
@@ -126,14 +130,21 @@ Customize behavior through `ReorderableScrollView.Config`:
 - `contentInsets`
 - `itemSpacing`
 - `edgeAutoScrollZone`
-- `maxAutoScrollSpeed`
+- `edgeAutoScrollActivationDelay`
 - `minimumAutoScrollSpeed`
+- `maxAutoScrollSpeed`
+- `autoScrollSizeTuning`
 - `liftScale`
 - `liftShadowOpacity`
 - `liftShadowRadius`
+- `placeholderOpacity`
+- `placeholderScale`
 - `animationDuration`
 - `minimumPressDuration`
+- `reverseSwapCooldown`
+- `stepHapticThrottle`
 - `isHapticsEnabled`
+- `respectsReduceMotion`
 - `includeSafeAreaInsets`
 
 Example:
@@ -142,9 +153,58 @@ Example:
 reorderView.config = .init(
   contentInsets: .init(top: 12, left: 16, bottom: 24, right: 16),
   itemSpacing: 10,
-  edgeAutoScrollZone: 100
+  edgeAutoScrollZone: 100,
+  edgeAutoScrollActivationDelay: 0.08,
+  reverseSwapCooldown: 0.08,
+  stepHapticThrottle: 0.05
 )
 ```
+
+## Move Semantics
+
+`transactionMode` controls when commits are emitted:
+
+- `.live`: emits commit updates while item swaps during drag
+- `.commitOnDrop` (default): emits a single commit when drop succeeds
+
+Useful move routing hooks:
+
+- `canMoveItemAtIndex`: blocks move source/target for specific indexes
+- `targetIndexForMove`: redirects proposed target index
+- `lockedItemIndexes`: fixed slots (pinned rows)
+
+Drag start control:
+
+- `canStartDraggingItem`: custom per-row drag-start policy
+- `dragHandleViewProvider`: requires long-press to start from a handle subview
+
+## Lifecycle Callbacks
+
+Closure hooks:
+
+- `onWillBeginMove`
+- `onDidUpdateMoveTarget`
+- `onDidCancelMove`
+- `onDidFinishMove`
+- `onMove`
+- `onDragIndexChanged`
+
+Delegate hooks:
+
+- `willBeginMoveFrom`
+- `didUpdateMoveTargetFrom:to:`
+- `didCancelMoveFrom`
+- `didFinishMoveFrom:to:cancelled:`
+- `didBeginDraggingItemAt`
+- `dragDidUpdateCurrentIndex`
+- `didCommitMoveFrom:to:`
+- `didEndDraggingFrom:to:cancelled:`
+
+## Accessibility and Keyboard
+
+- VoiceOver actions are attached to each row when possible (`Move Up` / `Move Down`).
+- Keyboard reorder supports `Option + Up` and `Option + Down`.
+- Use `beginKeyboardReordering(at:)` and `endKeyboardReordering()` for focus control.
 
 ## Public API
 
@@ -153,23 +213,26 @@ reorderView.config = .init(
 - `reloadLayout(reason:)`
 - `recalcHeightsIfNeeded(reason:)`
 - `invalidateHeightCache()`
+- `invalidateHeightCache(at:)`
 - `isReorderingEnabled`
+- `transactionMode`
+- `keyboardSelectedIndex`
 - `lockedItemIndexes`
 - `canStartDraggingItem`
+- `dragHandleViewProvider`
+- `canMoveItemAtIndex`
+- `targetIndexForMove`
+- `onWillBeginMove`
+- `onDidUpdateMoveTarget`
+- `onDidCancelMove`
+- `onDidFinishMove`
 - `onMove`
 - `onDragIndexChanged`
 - `delegate: ReorderableScrollViewDelegate?`
 
-`ReorderableScrollViewDelegate` callbacks:
-
-- `didBeginDraggingItemAt`
-- `dragDidUpdateCurrentIndex`
-- `didCommitMoveFrom:to:`
-- `didEndDraggingFrom:to:cancelled:`
-
 ## Notes
 
 - Pass unique `UIView` instances to `setItems(_:)`.
-- Keep item internals Auto Layout-based for accurate dynamic heights.
-- If content changes after initial render, call `reloadLayout(reason: .explicitRefresh)`.
-- For rows with controls (buttons/sliders), use `canStartDraggingItem` to limit drag start.
+- Keep row internals Auto Layout-based for accurate dynamic heights.
+- If content changes, call `reloadLayout(reason: .explicitRefresh)`.
+- For complex cells with controls, pair `canStartDraggingItem` with `dragHandleViewProvider`.

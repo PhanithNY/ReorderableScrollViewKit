@@ -29,11 +29,17 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
     let pointInContent = scrollView.convert(locationInScrollView, to: contentView)
     guard let index = indexForItem(at: pointInContent), index < itemViews.count else { return }
-    guard isItemIndexLocked(index) == false else { return }
+    guard canMoveItem(at: index) else { return }
 
     let sourceView = itemViews[index]
     if let canStartDraggingItem, !canStartDraggingItem(sourceView, index) {
       return
+    }
+    if let dragHandleViewProvider {
+      guard let handleView = dragHandleViewProvider(sourceView, index) else { return }
+      guard handleView.isDescendant(of: sourceView) else { return }
+      let pointInHandle = scrollView.convert(locationInScrollView, to: handleView)
+      guard handleView.bounds.contains(pointInHandle) else { return }
     }
 
     let sourceFrameInScroll = scrollView.convert(sourceView.frame, from: contentView)
@@ -41,7 +47,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     snapshot.frame = sourceFrameInScroll
 
     scrollView.addSubview(snapshot)
-    sourceView.alpha = 0
+    applyPlaceholderAppearance(to: sourceView)
 
     let touchOffsetY = snapshot.center.y - locationInScrollView.y
     latestTouchLocationInScrollView = locationInScrollView
@@ -53,12 +59,19 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       snapshotCenterX: snapshot.center.x,
       touchOffsetToSnapshotCenterY: touchOffsetY
     )
+    dragContext?.lastTouchSampleY = locationInScrollView.y
+    dragContext?.lastTouchSampleTimestamp = CACurrentMediaTime()
+    reverseSwapCooldownGate.reset()
+    stepHapticThrottleGate.reset()
+    keyboardSelectedIndex = index
     dragStateMachine.beginDrag()
 
     wasPanGestureEnabledBeforeDrag = scrollView.panGestureRecognizer.isEnabled
     scrollView.panGestureRecognizer.isEnabled = false
 
     prepareFeedbackIfNeeded()
+    onWillBeginMove?(index)
+    delegate?.reorderableScrollView(self, willBeginMoveFrom: index)
 
     delegate?.reorderableScrollView(self, didBeginDraggingItemAt: index)
     onDragIndexChanged?(index)
@@ -66,23 +79,48 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     triggerLiftFeedbackIfNeeded()
     dragStateMachine.finishLift()
 
-    UIView.animate(
-      withDuration: 0.18,
-      delay: 0,
-      usingSpringWithDamping: 0.86,
-      initialSpringVelocity: 0.25,
-      options: [.allowUserInteraction, .beginFromCurrentState],
-      animations: {
-        snapshot.transform = CGAffineTransform(scaleX: self.config.liftScale, y: self.config.liftScale)
-        snapshot.layer.shadowOpacity = self.config.liftShadowOpacity
-        snapshot.layer.shadowRadius = self.config.liftShadowRadius
-        snapshot.layer.shadowOffset = CGSize(width: 0, height: 8)
-      }
-    )
+    if isReduceMotionActive() {
+      UIView.animate(
+        withDuration: resolvedAnimationDuration(0.14),
+        delay: 0,
+        options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut],
+        animations: {
+          snapshot.transform = CGAffineTransform(scaleX: self.resolvedLiftScale(), y: self.resolvedLiftScale())
+          snapshot.layer.shadowOpacity = self.config.liftShadowOpacity
+          snapshot.layer.shadowRadius = self.config.liftShadowRadius
+          snapshot.layer.shadowOffset = CGSize(width: 0, height: 8)
+        }
+      )
+    } else {
+      UIView.animate(
+        withDuration: resolvedAnimationDuration(0.18),
+        delay: 0,
+        usingSpringWithDamping: 0.86,
+        initialSpringVelocity: 0.25,
+        options: [.allowUserInteraction, .beginFromCurrentState],
+        animations: {
+          snapshot.transform = CGAffineTransform(scaleX: self.resolvedLiftScale(), y: self.resolvedLiftScale())
+          snapshot.layer.shadowOpacity = self.config.liftShadowOpacity
+          snapshot.layer.shadowRadius = self.config.liftShadowRadius
+          snapshot.layer.shadowOffset = CGSize(width: 0, height: 8)
+        }
+      )
+    }
   }
 
   func continueDrag(at locationInScrollView: CGPoint, shouldUpdateAutoScrollVelocity: Bool) {
     guard let context = dragContext else { return }
+
+    let nowTimestamp = CACurrentMediaTime()
+    if context.lastTouchSampleTimestamp > 0 {
+      let deltaTime = nowTimestamp - context.lastTouchSampleTimestamp
+      if deltaTime > 0 {
+        let deltaY = locationInScrollView.y - context.lastTouchSampleY
+        context.estimatedVelocityY = deltaY / CGFloat(deltaTime)
+      }
+    }
+    context.lastTouchSampleY = locationInScrollView.y
+    context.lastTouchSampleTimestamp = nowTimestamp
 
     latestTouchLocationInScrollView = locationInScrollView
 
@@ -94,19 +132,39 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       forDragMidY: snapshotCenterInContent.y,
       currentIndex: context.currentIndex
     )
-    let newIndex = resolvedReorderTargetIndex(proposedIndex: proposedIndex, currentIndex: context.currentIndex)
+    let newIndex = resolvedReorderTargetIndex(
+      sourceIndex: context.originalIndex,
+      proposedIndex: proposedIndex,
+      currentIndex: context.currentIndex
+    )
 
     if newIndex != context.currentIndex {
       let fromIndex = context.currentIndex
 
-      if moveElement(&itemViews, from: fromIndex, to: newIndex) {
+      let timestamp = CACurrentMediaTime()
+      if reverseSwapCooldownGate.shouldAllowSwap(from: fromIndex, to: newIndex, at: timestamp),
+        moveElement(&itemViews, from: fromIndex, to: newIndex)
+      {
         _ = moveElement(&cachedHeights, from: fromIndex, to: newIndex)
+        reverseSwapCooldownGate.registerSwap(from: fromIndex, to: newIndex, at: timestamp)
         context.currentIndex = newIndex
+        keyboardSelectedIndex = newIndex
 
         synchronizeSubviewOrder()
         layoutItemViewsIfNeeded(animated: true)
+        refreshAccessibilityReorderActions()
 
-        triggerStepFeedbackIfNeeded()
+        if stepHapticThrottleGate.shouldTrigger(at: timestamp) {
+          triggerStepFeedbackIfNeeded()
+          stepHapticThrottleGate.registerTrigger(at: timestamp)
+        }
+        onDidUpdateMoveTarget?(context.originalIndex, newIndex)
+        delegate?.reorderableScrollView(self, didUpdateMoveTargetFrom: context.originalIndex, to: newIndex)
+
+        if shouldEmitSwapCommitDuringDrag() {
+          onMove?(fromIndex, newIndex)
+          delegate?.reorderableScrollView(self, didCommitMoveFrom: fromIndex, to: newIndex)
+        }
       }
     }
 
@@ -125,21 +183,23 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     wasPanGestureEnabledBeforeDrag = true
 
     guard let context = dragContext else {
+      reverseSwapCooldownGate.reset()
+      stepHapticThrottleGate.reset()
       dragStateMachine.reset()
       return
     }
     dragStateMachine.beginDrop()
 
-    if cancelled, context.currentIndex != context.originalIndex {
+    if cancelled, context.currentIndex != context.originalIndex, shouldRevertVisualOrderOnCancel() {
       _ = moveElement(&itemViews, from: context.currentIndex, to: context.originalIndex)
       _ = moveElement(&cachedHeights, from: context.currentIndex, to: context.originalIndex)
       synchronizeSubviewOrder()
       layoutItemViewsIfNeeded(animated: false)
-      context.originalView.alpha = 0
+      applyPlaceholderAppearance(to: context.originalView)
     }
 
     let fromIndex = context.originalIndex
-    let toIndex = cancelled ? context.originalIndex : context.currentIndex
+    let toIndex = (cancelled && shouldRevertVisualOrderOnCancel()) ? context.originalIndex : context.currentIndex
 
     let landingFrameInScroll: CGRect
     if itemFrames.indices.contains(toIndex) {
@@ -149,7 +209,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     }
 
     let cleanup = {
-      context.originalView.alpha = 1
+      self.resetPlaceholderAppearance(for: context.originalView)
       context.snapshotView.removeFromSuperview()
 
       self.dragContext = nil
@@ -158,29 +218,58 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       self.recalcHeightsIfNeeded(reason: .afterDrop)
       self.triggerDropFeedbackIfNeeded(cancelled: cancelled)
 
-      if !cancelled, fromIndex != toIndex {
+      if self.shouldEmitFinalCommitOnDrop(cancelled: cancelled, fromIndex: fromIndex, toIndex: toIndex) {
         self.onMove?(fromIndex, toIndex)
         self.delegate?.reorderableScrollView(self, didCommitMoveFrom: fromIndex, to: toIndex)
       }
+      if cancelled {
+        self.onDidCancelMove?(fromIndex)
+        self.delegate?.reorderableScrollView(self, didCancelMoveFrom: fromIndex)
+      }
 
+      self.onDidFinishMove?(fromIndex, toIndex, cancelled)
+      self.delegate?.reorderableScrollView(self, didFinishMoveFrom: fromIndex, to: toIndex, cancelled: cancelled)
       self.delegate?.reorderableScrollView(self, didEndDraggingFrom: fromIndex, to: toIndex, cancelled: cancelled)
+      self.keyboardSelectedIndex = toIndex
+      self.refreshAccessibilityReorderActions()
+      self.reverseSwapCooldownGate.reset()
+      self.stepHapticThrottleGate.reset()
       self.dragStateMachine.reset()
     }
 
     let animations = {
-      UIView.animate(
-        withDuration: self.config.animationDuration,
-        delay: 0,
-        options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut],
-        animations: {
-          context.snapshotView.transform = .identity
-          context.snapshotView.layer.shadowOpacity = 0
-          context.snapshotView.frame = landingFrameInScroll
-        },
-        completion: { _ in
-          cleanup()
-        }
-      )
+      if self.isReduceMotionActive() {
+        UIView.animate(
+          withDuration: self.resolvedAnimationDuration(self.config.animationDuration),
+          delay: 0,
+          options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut],
+          animations: {
+            context.snapshotView.transform = .identity
+            context.snapshotView.layer.shadowOpacity = 0
+            context.snapshotView.frame = landingFrameInScroll
+          },
+          completion: { _ in
+            cleanup()
+          }
+        )
+      } else {
+        let normalizedVelocity = min(2.2, max(0.15, abs(context.estimatedVelocityY) / 1200))
+        UIView.animate(
+          withDuration: self.resolvedAnimationDuration(self.config.animationDuration),
+          delay: 0,
+          usingSpringWithDamping: 0.85,
+          initialSpringVelocity: normalizedVelocity,
+          options: [.allowUserInteraction, .beginFromCurrentState],
+          animations: {
+            context.snapshotView.transform = .identity
+            context.snapshotView.layer.shadowOpacity = 0
+            context.snapshotView.frame = landingFrameInScroll
+          },
+          completion: { _ in
+            cleanup()
+          }
+        )
+      }
     }
 
     if animated {
@@ -219,12 +308,24 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     snapshotView.layer.shadowColor = UIColor.black.cgColor
     snapshotView.layer.shadowOpacity = 0
     snapshotView.layer.shadowRadius = 0
+    snapshotView.layer.shadowPath = UIBezierPath(
+      roundedRect: snapshotView.bounds,
+      cornerRadius: snapshotView.layer.cornerRadius
+    ).cgPath
+    snapshotView.layer.shouldRasterize = true
+    snapshotView.layer.rasterizationScale = UIScreen.main.scale
 
     return snapshotView
   }
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    !isTouchInsideInteractiveControl(touch)
+    if isTouchInNestedHorizontalScroll(touch) {
+      return false
+    }
+    if isTouchInsideDragHandle(touch) {
+      return true
+    }
+    return !isTouchInsideInteractiveControl(touch)
   }
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
