@@ -285,23 +285,24 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 }
 
 private final class DefaultDragPlaceholderView: UIView {
-  private let dashedBorderLayer = CAShapeLayer()
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    setupDefaultStyle()
-  }
+  private let borderLayer = CAShapeLayer()
 
   required init?(coder: NSCoder) {
     super.init(coder: coder)
     setupDefaultStyle()
   }
 
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    setupDefaultStyle()
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
-    dashedBorderLayer.frame = bounds
-    let path = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius)
-    dashedBorderLayer.path = path.cgPath
+    borderLayer.frame = bounds
+    let pathBounds = bounds.insetBy(dx: 0.5, dy: 0.5)
+    let path = UIBezierPath(roundedRect: pathBounds, cornerRadius: max(0, layer.cornerRadius - 0.5))
+    borderLayer.path = path.cgPath
   }
 
   func configure(cornerRadius: CGFloat) {
@@ -313,18 +314,17 @@ private final class DefaultDragPlaceholderView: UIView {
   }
 
   private func setupDefaultStyle() {
-    if #available(iOS 13.0, *) {
-      backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.28)
-      dashedBorderLayer.strokeColor = UIColor.tertiaryLabel.withAlphaComponent(0.75).cgColor
-    } else {
-      backgroundColor = UIColor(white: 0.9, alpha: 0.28)
-      dashedBorderLayer.strokeColor = UIColor(white: 0.65, alpha: 0.75).cgColor
-    }
-    layer.masksToBounds = true
+    clipsToBounds = true
 
-    dashedBorderLayer.fillColor = UIColor.clear.cgColor
-    dashedBorderLayer.lineWidth = 1.5
-    dashedBorderLayer.lineDashPattern = [6, 4]
-    layer.addSublayer(dashedBorderLayer)
+    if #available(iOS 13.0, *) {
+      backgroundColor = UIColor.tertiarySystemFill.withAlphaComponent(0.68)
+      borderLayer.strokeColor = UIColor.separator.withAlphaComponent(0.58).cgColor
+    } else {
+      backgroundColor = UIColor(white: 0.88, alpha: 0.7)
+      borderLayer.strokeColor = UIColor(white: 0.72, alpha: 0.7).cgColor
+    }
+    borderLayer.fillColor = UIColor.clear.cgColor
+    borderLayer.lineWidth = 1
+    layer.addSublayer(borderLayer)
   }
 }

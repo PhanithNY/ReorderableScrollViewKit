@@ -10,7 +10,7 @@
 - Smooth frame-based parent layout
 - Delegate callbacks for reorder lifecycle events
 - Delegate-based move/drop rules for pinned rows and custom behavior
-- Drop placeholder (default: light dashed rounded rect)
+- Drop placeholder (default: tinted rounded rect)
 - iOS 12+
 
 ## Installation
@@ -168,7 +168,7 @@ reorderView.config = .init(
 
 - `canMoveAtIndex`
 - `canDropAtIndex`
-- `placeholderViewForDragAt` (optional, return `nil` to use default dashed placeholder)
+- `placeholderViewForDragAt` (optional, return `nil` to use default tinted rounded-rect placeholder)
 - `didBeginDraggingItemAt`
 - `dragDidUpdateCurrentIndex`
 - `didCommitMoveFrom:to:`
@@ -179,7 +179,7 @@ reorderView.config = .init(
 - Pass unique `UIView` instances to `setItems(_:)`.
 - Keep item internals Auto Layout-based for accurate dynamic heights.
 - If content changes after initial render, call `reloadLayout(reason: .explicitRefresh)`.
-- If `placeholderViewForDragAt` returns `nil`, the kit uses a light dashed rounded placeholder.
+- If `placeholderViewForDragAt` returns `nil`, the kit uses a tinted rounded-rect placeholder.
 - Set `emitsContinuousDragIndexUpdates = false` when delegate index updates should fire only on index transitions.
 - For rows with controls (buttons/sliders), use `canStartDraggingItem` to limit drag start.
 - Disable `blocksDragFromNestedScrollViews` if you intentionally want drag initiation from nested `UIScrollView` content.
