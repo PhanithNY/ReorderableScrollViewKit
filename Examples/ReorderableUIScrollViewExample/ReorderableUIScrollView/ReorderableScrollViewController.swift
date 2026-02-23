@@ -88,20 +88,7 @@ final class ReorderableScrollViewController: UIViewController {
     config.itemSpacing = 12
     config.edgeAutoScrollZone = 104
     reorderableScrollView.config = config
-    reorderableScrollView.lockedItemIndexes = [0]
     reorderableScrollView.delegate = self
-
-    reorderableScrollView.onMove = { [weak self] fromIndex, toIndex in
-      guard let self else { return }
-      guard fromIndex != toIndex else { return }
-      guard fromIndex >= 0, fromIndex < self.items.count, toIndex >= 0, toIndex < self.items.count else { return }
-
-      let movedItem = self.items.remove(at: fromIndex)
-      self.items.insert(movedItem, at: toIndex)
-
-      let orderSummary = self.items.map(\.debugIdentifier).joined(separator: ", ")
-      print("Committed reorder: \(fromIndex) -> \(toIndex). IDs: [\(orderSummary)]")
-    }
 
     view.addSubview(reorderableScrollView)
 
@@ -298,8 +285,31 @@ extension ReorderableScrollViewController: ReorderableCollectionSectionViewDeleg
 
 extension ReorderableScrollViewController: ReorderableScrollViewDelegate {
 
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canMoveAtIndex index: Int) -> Bool {
+    index != 0
+  }
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canDropAtIndex index: Int) -> Bool {
+    index != 0
+  }
+
   func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, didBeginDraggingItemAt index: Int) {
     isReorderDragActive = true
+  }
+
+  func reorderableScrollView(
+    _ reorderableScrollView: ReorderableScrollView,
+    didCommitMoveFrom fromIndex: Int,
+    to toIndex: Int
+  ) {
+    guard fromIndex != toIndex else { return }
+    guard fromIndex >= 0, fromIndex < items.count, toIndex >= 0, toIndex < items.count else { return }
+
+    let movedItem = items.remove(at: fromIndex)
+    items.insert(movedItem, at: toIndex)
+
+    let orderSummary = items.map(\.debugIdentifier).joined(separator: ", ")
+    print("Committed reorder: \(fromIndex) -> \(toIndex). IDs: [\(orderSummary)]")
   }
 
   func reorderableScrollView(

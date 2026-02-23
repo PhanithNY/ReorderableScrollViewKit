@@ -8,8 +8,8 @@
 - Edge auto-scroll while dragging
 - Dynamic height measurement with Auto Layout and caching
 - Smooth frame-based parent layout
-- Delegate and closure callbacks for reorder lifecycle events
-- Lockable rows (for pinned header/footer behavior)
+- Delegate callbacks for reorder lifecycle events
+- Delegate-based move/drop rules for pinned rows and custom behavior
 - iOS 12+
 
 ## Installation
@@ -77,13 +77,6 @@ final class DemoViewController: UIViewController, ReorderableScrollViewDelegate 
     reorderView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
     reorderView.delegate = self
-    reorderView.lockedItemIndexes = [0] // Optional: keep first item fixed
-
-    reorderView.onMove = { [weak self] from, to in
-      guard let self else { return }
-      let moved = models.remove(at: from)
-      models.insert(moved, at: to)
-    }
 
     reorderView.setItems(models.map(makeItemView(title:)))
   }
@@ -114,7 +107,16 @@ final class DemoViewController: UIViewController, ReorderableScrollViewDelegate 
     didCommitMoveFrom fromIndex: Int,
     to toIndex: Int
   ) {
-    print("Committed move: \(fromIndex) -> \(toIndex)")
+    let moved = models.remove(at: fromIndex)
+    models.insert(moved, at: toIndex)
+  }
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canMoveAtIndex index: Int) -> Bool {
+    index != 0 // Optional: keep first item fixed
+  }
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canDropAtIndex index: Int) -> Bool {
+    index != 0
   }
 }
 ```
@@ -153,16 +155,18 @@ reorderView.config = .init(
 - `reloadLayout(reason:)`
 - `recalcHeightsIfNeeded(reason:)`
 - `invalidateHeightCache()`
+- `canMoveAtIndex(_:)`
+- `canDropAtIndex(_:)`
 - `isReorderingEnabled`
-- `lockedItemIndexes`
 - `blocksDragFromNestedScrollViews`
+- `emitsContinuousDragIndexUpdates`
 - `canStartDraggingItem`
-- `onMove`
-- `onDragIndexChanged`
 - `delegate: ReorderableScrollViewDelegate?`
 
 `ReorderableScrollViewDelegate` callbacks:
 
+- `canMoveAtIndex`
+- `canDropAtIndex`
 - `didBeginDraggingItemAt`
 - `dragDidUpdateCurrentIndex`
 - `didCommitMoveFrom:to:`
@@ -173,6 +177,6 @@ reorderView.config = .init(
 - Pass unique `UIView` instances to `setItems(_:)`.
 - Keep item internals Auto Layout-based for accurate dynamic heights.
 - If content changes after initial render, call `reloadLayout(reason: .explicitRefresh)`.
-- `onDragIndexChanged` is emitted once at drag start and then on index transitions.
+- Set `emitsContinuousDragIndexUpdates = false` when delegate index updates should fire only on index transitions.
 - For rows with controls (buttons/sliders), use `canStartDraggingItem` to limit drag start.
 - Disable `blocksDragFromNestedScrollViews` if you intentionally want drag initiation from nested `UIScrollView` content.

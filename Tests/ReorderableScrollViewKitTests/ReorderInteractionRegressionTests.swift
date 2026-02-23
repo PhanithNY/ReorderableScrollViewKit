@@ -117,10 +117,56 @@ final class ReorderInteractionRegressionTests: XCTestCase {
   }
 
   @MainActor
-  func testLockedTargetRoutingResolvesToNearestUnlockedSlot() {
+  func testDropTargetRoutingResolvesToNearestAllowedSlot() {
     let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
     reorderView.setItems((0..<5).map { _ in UIView() })
-    reorderView.lockedItemIndexes = [2]
+    let permissionDelegate = PermissionDelegateSpy(canDrop: { $0 != 2 })
+    reorderView.delegate = permissionDelegate
+
+    XCTAssertEqual(
+      reorderView.resolvedReorderTargetIndex(proposedIndex: 2, currentIndex: 4),
+      3
+    )
+
+    XCTAssertEqual(
+      reorderView.resolvedReorderTargetIndex(proposedIndex: 2, currentIndex: 0),
+      1
+    )
+  }
+
+  @MainActor
+  func testCanMoveAtIndexRespectsDelegateRule() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<3).map { _ in UIView() })
+    let permissionDelegate = PermissionDelegateSpy(canMove: { $0 == 1 })
+    reorderView.delegate = permissionDelegate
+
+    XCTAssertFalse(reorderView.canMoveAtIndex(-1))
+    XCTAssertFalse(reorderView.canMoveAtIndex(0))
+    XCTAssertTrue(reorderView.canMoveAtIndex(1))
+    XCTAssertFalse(reorderView.canMoveAtIndex(2))
+  }
+
+  @MainActor
+  func testCanDropAtIndexRespectsDelegateRule() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<4).map { _ in UIView() })
+    let permissionDelegate = PermissionDelegateSpy(canDrop: { $0 == 0 || $0 == 2 })
+    reorderView.delegate = permissionDelegate
+
+    XCTAssertFalse(reorderView.canDropAtIndex(-1))
+    XCTAssertTrue(reorderView.canDropAtIndex(0))
+    XCTAssertFalse(reorderView.canDropAtIndex(1))
+    XCTAssertTrue(reorderView.canDropAtIndex(2))
+    XCTAssertFalse(reorderView.canDropAtIndex(3))
+  }
+
+  @MainActor
+  func testDropDelegateRoutingResolvesNearestAllowedSlot() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<5).map { _ in UIView() })
+    let permissionDelegate = PermissionDelegateSpy(canDrop: { $0 != 2 })
+    reorderView.delegate = permissionDelegate
 
     XCTAssertEqual(
       reorderView.resolvedReorderTargetIndex(proposedIndex: 2, currentIndex: 4),
@@ -147,6 +193,47 @@ final class ReorderInteractionRegressionTests: XCTestCase {
     XCTAssertTrue(reorderView.isViewInsideNestedScrollView(nestedContent))
     XCTAssertFalse(reorderView.isViewInsideNestedScrollView(rowView))
     XCTAssertFalse(reorderView.isViewInsideNestedScrollView(reorderView.scrollView))
+  }
+
+  @MainActor
+  func testDragDidUpdateCurrentIndexCanBeTransitionOnly() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<3).map { _ in UIView() })
+    reorderView.emitsContinuousDragIndexUpdates = false
+    let delegateSpy = DragUpdateDelegateSpy()
+    reorderView.delegate = delegateSpy
+
+    prepareDragContext(for: reorderView, startIndex: 0)
+
+    let x = reorderView.itemFrames[0].midX
+    reorderView.continueDrag(
+      at: CGPoint(x: x, y: reorderView.itemFrames[0].midY),
+      shouldUpdateAutoScrollVelocity: false
+    )
+    XCTAssertEqual(delegateSpy.updatedIndices, [])
+
+    reorderView.continueDrag(
+      at: CGPoint(x: x, y: reorderView.itemFrames[1].midY + 20),
+      shouldUpdateAutoScrollVelocity: false
+    )
+    XCTAssertEqual(delegateSpy.updatedIndices, [1])
+  }
+
+  @MainActor
+  func testDragDidUpdateCurrentIndexCanRemainContinuous() {
+    let reorderView = ReorderableScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    reorderView.setItems((0..<3).map { _ in UIView() })
+    reorderView.emitsContinuousDragIndexUpdates = true
+    let delegateSpy = DragUpdateDelegateSpy()
+    reorderView.delegate = delegateSpy
+
+    prepareDragContext(for: reorderView, startIndex: 0)
+
+    let location = CGPoint(x: reorderView.itemFrames[0].midX, y: reorderView.itemFrames[0].midY)
+    reorderView.continueDrag(at: location, shouldUpdateAutoScrollVelocity: false)
+    reorderView.continueDrag(at: location, shouldUpdateAutoScrollVelocity: false)
+
+    XCTAssertEqual(delegateSpy.updatedIndices, [0, 0])
   }
 
   func testAutoScrollVelocityTransitionsAtEdges() {
@@ -191,6 +278,58 @@ final class ReorderInteractionRegressionTests: XCTestCase {
       y += itemHeight + spacing
     }
     return frames
+  }
+
+  @MainActor
+  private func prepareDragContext(for reorderView: ReorderableScrollView, startIndex: Int) {
+    reorderView.layoutIfNeeded()
+    reorderView.recalcHeightsIfNeeded(reason: .explicitRefresh)
+
+    let originalView = reorderView.itemViews[startIndex]
+    let snapshotFrame = reorderView.scrollView.convert(originalView.frame, from: reorderView.contentView)
+    let snapshotView = UIView(frame: snapshotFrame)
+    reorderView.scrollView.addSubview(snapshotView)
+
+    let dragContext = ReorderableScrollView.DragContext(
+      originalIndex: startIndex,
+      currentIndex: startIndex,
+      originalView: originalView,
+      snapshotView: snapshotView,
+      snapshotCenterX: snapshotView.center.x,
+      touchOffsetToSnapshotCenterY: 0
+    )
+    reorderView.dragContext = dragContext
+  }
+}
+
+@MainActor
+private final class DragUpdateDelegateSpy: ReorderableScrollViewDelegate {
+  var updatedIndices: [Int] = []
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, dragDidUpdateCurrentIndex index: Int) {
+    updatedIndices.append(index)
+  }
+}
+
+@MainActor
+private final class PermissionDelegateSpy: ReorderableScrollViewDelegate {
+  private let canMove: (Int) -> Bool
+  private let canDrop: (Int) -> Bool
+
+  init(
+    canMove: @escaping (Int) -> Bool = { _ in true },
+    canDrop: @escaping (Int) -> Bool = { _ in true }
+  ) {
+    self.canMove = canMove
+    self.canDrop = canDrop
+  }
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canMoveAtIndex index: Int) -> Bool {
+    canMove(index)
+  }
+
+  func reorderableScrollView(_ reorderableScrollView: ReorderableScrollView, canDropAtIndex index: Int) -> Bool {
+    canDrop(index)
   }
 }
 #endif

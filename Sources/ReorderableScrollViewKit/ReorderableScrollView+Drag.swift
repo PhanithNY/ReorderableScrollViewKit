@@ -29,7 +29,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
     let pointInContent = scrollView.convert(locationInScrollView, to: contentView)
     guard let index = indexForItem(at: pointInContent), index < itemViews.count else { return }
-    guard isItemIndexLocked(index) == false else { return }
+    guard canMoveAtIndex(index) else { return }
 
     let sourceView = itemViews[index]
     if let canStartDraggingItem, !canStartDraggingItem(sourceView, index) {
@@ -61,7 +61,6 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     prepareFeedbackIfNeeded()
 
     delegate?.reorderableScrollView(self, didBeginDraggingItemAt: index)
-    onDragIndexChanged?(index)
 
     triggerLiftFeedbackIfNeeded()
     dragStateMachine.finishLift()
@@ -83,6 +82,7 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
   func continueDrag(at locationInScrollView: CGPoint, shouldUpdateAutoScrollVelocity: Bool) {
     guard let context = dragContext else { return }
+    let previousIndex = context.currentIndex
 
     latestTouchLocationInScrollView = locationInScrollView
 
@@ -107,11 +107,12 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
         layoutItemViewsIfNeeded(animated: true)
 
         triggerStepFeedbackIfNeeded()
-        onDragIndexChanged?(context.currentIndex)
       }
     }
 
-    delegate?.reorderableScrollView(self, dragDidUpdateCurrentIndex: context.currentIndex)
+    if emitsContinuousDragIndexUpdates || context.currentIndex != previousIndex {
+      delegate?.reorderableScrollView(self, dragDidUpdateCurrentIndex: context.currentIndex)
+    }
 
     if shouldUpdateAutoScrollVelocity {
       updateAutoScrollVelocity(for: locationInScrollView)
@@ -159,7 +160,6 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
       self.triggerDropFeedbackIfNeeded(cancelled: cancelled)
 
       if !cancelled, fromIndex != toIndex {
-        self.onMove?(fromIndex, toIndex)
         self.delegate?.reorderableScrollView(self, didCommitMoveFrom: fromIndex, to: toIndex)
       }
 

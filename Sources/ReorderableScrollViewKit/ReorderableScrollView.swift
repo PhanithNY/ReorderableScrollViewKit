@@ -57,12 +57,11 @@ public final class ReorderableScrollView: UIView {
 
   public weak var delegate: ReorderableScrollViewDelegate?
 
-  public var onMove: ((_ fromIndex: Int, _ toIndex: Int) -> Void)?
-  /// Called once when drag begins, then whenever the active drag index changes.
-  public var onDragIndexChanged: ((_ currentIndex: Int) -> Void)?
-  public var lockedItemIndexes: IndexSet = []
   /// When true, drag start is blocked for touches inside nested scroll views.
   public var blocksDragFromNestedScrollViews: Bool = true
+  /// When true, delegate `dragDidUpdateCurrentIndex` is emitted on every drag tick.
+  /// When false, the delegate callback is emitted only when the index changes.
+  public var emitsContinuousDragIndexUpdates: Bool = true
 
   /// Return false to block drag start for the touched item.
   public var canStartDraggingItem: ((_ itemView: UIView, _ index: Int) -> Bool)?
@@ -221,19 +220,25 @@ public final class ReorderableScrollView: UIView {
     recalcHeightsIfNeeded(reason: reason)
   }
 
-  public func isItemIndexLocked(_ index: Int) -> Bool {
-    lockedItemIndexes.contains(index)
+  public func canMoveAtIndex(_ index: Int) -> Bool {
+    guard itemViews.indices.contains(index) else { return false }
+    return delegate?.reorderableScrollView(self, canMoveAtIndex: index) ?? true
+  }
+
+  public func canDropAtIndex(_ index: Int) -> Bool {
+    guard itemViews.indices.contains(index) else { return false }
+    return delegate?.reorderableScrollView(self, canDropAtIndex: index) ?? true
   }
 
   func resolvedReorderTargetIndex(proposedIndex: Int, currentIndex: Int) -> Int {
     guard itemViews.indices.contains(proposedIndex) else { return currentIndex }
-    guard isItemIndexLocked(proposedIndex) == false else {
+    guard canDropAtIndex(proposedIndex) else {
       guard proposedIndex != currentIndex else { return currentIndex }
 
       if proposedIndex < currentIndex {
         var candidate = proposedIndex + 1
         while candidate < itemViews.count {
-          if isItemIndexLocked(candidate) == false {
+          if canDropAtIndex(candidate) {
             return candidate
           }
           candidate += 1
@@ -241,7 +246,7 @@ public final class ReorderableScrollView: UIView {
       } else {
         var candidate = proposedIndex - 1
         while candidate >= 0 {
-          if isItemIndexLocked(candidate) == false {
+          if canDropAtIndex(candidate) {
             return candidate
           }
           candidate -= 1
