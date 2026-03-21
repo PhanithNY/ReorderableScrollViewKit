@@ -228,6 +228,21 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
     return snapshotView
   }
 
+  func makeSnapshotImage(for view: UIView) -> UIImage? {
+    guard view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+
+    let format = UIGraphicsImageRendererFormat(for: traitCollection)
+    format.opaque = false
+
+    let renderer = UIGraphicsImageRenderer(bounds: view.bounds, format: format)
+    return renderer.image { _ in
+      if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: false) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        view.layer.render(in: context)
+      }
+    }
+  }
+
   func installDragPlaceholder(for sourceView: UIView, at index: Int) {
     let placeholder = delegate?.reorderableScrollView(self, placeholderViewForDragAt: index) ?? makeDefaultDragPlaceholder(for: sourceView)
     placeholder.removeFromSuperview()
@@ -263,7 +278,14 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
   }
 
   func makeDefaultDragPlaceholder(for sourceView: UIView) -> UIView {
-    let placeholder = DefaultDragPlaceholderView()
+    guard let image = makeSnapshotImage(for: sourceView) else {
+      let placeholder = DefaultDragPlaceholderView()
+      let cornerRadius = sourceView.layer.cornerRadius > 0 ? sourceView.layer.cornerRadius : 12
+      placeholder.configure(cornerRadius: cornerRadius)
+      return placeholder
+    }
+
+    let placeholder = SnapshotDragPlaceholderView(image: image)
     let cornerRadius = sourceView.layer.cornerRadius > 0 ? sourceView.layer.cornerRadius : 12
     placeholder.configure(cornerRadius: cornerRadius)
     return placeholder
@@ -281,6 +303,52 @@ extension ReorderableScrollView: UIGestureRecognizerDelegate {
 
   public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
     false
+  }
+}
+
+private final class SnapshotDragPlaceholderView: UIView {
+  private let imageView = UIImageView()
+  private let tintView = UIView()
+
+  init(image: UIImage) {
+    super.init(frame: .zero)
+    imageView.image = image
+    setup()
+  }
+
+  required init?(coder: NSCoder) {
+    super.init(coder: coder)
+    setup()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    imageView.frame = bounds
+    tintView.frame = bounds
+  }
+
+  func configure(cornerRadius: CGFloat) {
+    layer.cornerRadius = cornerRadius
+    if #available(iOS 13.0, *) {
+      layer.cornerCurve = .continuous
+    }
+    setNeedsLayout()
+  }
+
+  private func setup() {
+    clipsToBounds = true
+    isUserInteractionEnabled = false
+    alpha = 0.25
+
+    imageView.contentMode = .scaleToFill
+    addSubview(imageView)
+
+    if #available(iOS 13.0, *) {
+      tintView.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.22)
+    } else {
+      tintView.backgroundColor = UIColor(white: 1, alpha: 0.18)
+    }
+    addSubview(tintView)
   }
 }
 
